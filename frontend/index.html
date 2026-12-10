@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IE105 — Phát hiện Bất thường Giao dịch & Rà soát AML</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body class="min-h-screen flex flex-col">
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm">
+          IE105
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+            Hệ thống Phát hiện Bất thường Giao dịch & Rà soát AML
+          </h1>
+          <p class="text-xs text-slate-500">
+            3 đầu ra độc lập: Ứng viên báo cáo ngưỡng · Dấu hiệu AML · Điểm 8 mô hình ML/Anomaly
+          </p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span id="health-badge" class="badge badge-na">Đang kết nối...</span>
+        <span id="legal-badge" class="badge badge-info">Quy tắc: 2026-11-24</span>
+        <span id="state-badge" class="badge badge-na">State: 0 tx · Queue: 0</span>
+      </div>
+    </div>
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 pb-3 flex flex-wrap gap-2">
+      <button class="tab-btn active px-3.5 py-1.5 rounded-lg text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition" data-tab="overview">
+        1. Tổng quan & 8 Mô hình
+      </button>
+      <button class="tab-btn px-3.5 py-1.5 rounded-lg text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition" data-tab="single">
+        2. Kiểm tra Giao dịch (Online)
+      </button>
+      <button class="tab-btn px-3.5 py-1.5 rounded-lg text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition" data-tab="batch">
+        3. Kiểm tra Lô (CSV)
+      </button>
+      <button class="tab-btn px-3.5 py-1.5 rounded-lg text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition" data-tab="queue">
+        4. Hàng đợi Rà soát <span id="queue-tab-count" class="ml-1 px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 text-xs">0</span>
+      </button>
+    </div>
+  </header>
+  <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4">
+    <div id="missing-model-alert" class="hidden mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+      <strong>Chưa tìm thấy <code>models.joblib</code>:</strong> Hãy chạy <code>python train.py</code> (hoặc cell huấn luyện trên Google Colab) rồi bấm tải lại trang.
+    </div>
+    <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+      <span>
+        <strong>Lưu ý phạm vi:</strong> PaySim chỉ có nhãn gian lận mô phỏng (<code>isFraud</code>), không phải nhãn rửa tiền Việt Nam.
+        Quy tắc tham chiếu: <strong>24/11/2026</strong>. Kết quả chỉ hỗ trợ rà soát.
+      </span>
+    </div>
+  </div>
+  <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 flex-1">
+    <section id="tab-overview" class="tab-panel space-y-5">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="text-xs text-slate-500">Đại diện Có giám sát (Validation)</div>
+          <div id="kpi-best-model" class="mt-1 text-lg font-bold text-slate-900">—</div>
+          <div id="kpi-best-threshold" class="mt-1 text-xs text-slate-500">Ngưỡng: —</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="text-xs text-slate-500">Test Average Precision (AP)</div>
+          <div id="kpi-test-ap" class="mt-1 text-2xl font-bold text-blue-600">—</div>
+          <div id="kpi-test-prevalence" class="mt-1 text-xs text-slate-500">Tỷ lệ fraud test: —</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="text-xs text-slate-500">Test F2 / Recall</div>
+          <div id="kpi-test-f2" class="mt-1 text-2xl font-bold text-emerald-600">—</div>
+          <div id="kpi-test-recall" class="mt-1 text-xs text-slate-500">Precision / Recall: —</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <div class="text-xs text-slate-500">Đại diện Anomaly & Hàng đợi</div>
+          <div id="kpi-anomaly-model" class="mt-1 text-lg font-bold text-orange-600">—</div>
+          <div id="kpi-combined-rate" class="mt-1 text-xs text-slate-500">Tỷ lệ cần rà soát tổng hợp: —</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <h2 class="text-sm font-semibold text-slate-800 mb-3">So sánh hiệu năng 8 mô hình trên tập Test (Chia theo thời gian 60/20/20)</h2>
+          <div class="h-72">
+            <canvas id="chart-metrics"></canvas>
+          </div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <h2 class="text-sm font-semibold text-slate-800 mb-3">Thời gian huấn luyện (giây)</h2>
+          <div class="h-72">
+            <canvas id="chart-time"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 class="text-sm font-semibold text-slate-800">Bảng chi tiết 8 mô hình (Sắp xếp theo Validation F2, AP)</h2>
+          <span id="dataset-desc" class="text-xs text-slate-500"></span>
+        </div>
+        <div class="table-scroll">
+          <table class="min-w-full text-xs text-left">
+            <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+              <tr>
+                <th class="py-2 px-2.5">Mô hình</th>
+                <th class="py-2 px-2.5">Nhóm</th>
+                <th class="py-2 px-2.5">Val AP</th>
+                <th class="py-2 px-2.5">Val F2</th>
+                <th class="py-2 px-2.5">Test AP</th>
+                <th class="py-2 px-2.5">ROC-AUC</th>
+                <th class="py-2 px-2.5">Precision</th>
+                <th class="py-2 px-2.5">Recall</th>
+                <th class="py-2 px-2.5">F2</th>
+                <th class="py-2 px-2.5">Alert Rate</th>
+                <th class="py-2 px-2.5">TP / FP / FN</th>
+                <th class="py-2 px-2.5">Fit (s)</th>
+              </tr>
+            </thead>
+            <tbody id="comparison-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <section id="tab-single" class="tab-panel hidden space-y-5">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-800">Kịch bản mẫu nhanh (Presets)</h2>
+            <p class="text-xs text-slate-500">Chọn kịch bản hoặc bấm gửi nhiều lần để quan sát bộ nhớ cửa sổ trượt 24h hoạt động.</p>
+          </div>
+          <button id="btn-reset-state" type="button" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100">
+            Xóa state lịch sử 24h
+          </button>
+        </div>
+        <div id="preset-buttons" class="flex flex-wrap gap-2"></div>
+
+        <form id="single-tx-form" class="space-y-4 pt-2 border-t border-slate-100">
+          <div>
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              A. Trường dữ liệu giao dịch cốt lõi (PaySim Schema — Bắt buộc)
+            </h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+              <label class="block">
+                <span class="text-xs text-slate-600">Step (giờ mô phỏng)</span>
+                <input name="step" type="number" step="1" min="0" value="25" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Loại giao dịch (type)</span>
+                <select name="type" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
+                  <option value="TRANSFER">TRANSFER</option>
+                  <option value="CASH_OUT">CASH_OUT</option>
+                  <option value="CASH_IN">CASH_IN</option>
+                  <option value="PAYMENT">PAYMENT</option>
+                  <option value="DEBIT">DEBIT</option>
+                </select>
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Số tiền (amount)</span>
+                <input name="amount" type="number" step="0.01" min="0" value="150000" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Tài khoản nguồn (nameOrig)</span>
+                <input name="nameOrig" type="text" value="C_DEMO_001" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Số dư trước nguồn (oldbalanceOrig)</span>
+                <input name="oldbalanceOrig" type="number" step="0.01" min="0" value="200000" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Tài khoản đích (nameDest)</span>
+                <input name="nameDest" type="text" value="C_DEST_002" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Số dư trước đích (oldbalanceDest)</span>
+                <input name="oldbalanceDest" type="number" step="0.01" min="0" value="10000" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
+              </label>
+            </div>
+          </div>
+
+          <details open class="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <summary class="cursor-pointer text-xs font-semibold uppercase tracking-wider text-slate-600">
+              B. Trường nghiệp vụ Việt Nam & KYC (Để trống nếu thiếu dữ liệu — hệ thống giữ NA)
+            </summary>
+            <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+              <label class="block">
+                <span class="text-xs text-slate-600">Mã khách hàng (customer_id)</span>
+                <input name="customer_id" type="text" placeholder="VD: CUST_VN_001" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white" />
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Timestamp (ISO +07:00)</span>
+                <input name="timestamp" type="text" placeholder="2026-11-20T09:15:00+07:00" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white" />
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Số tiền VND (amount_vnd)</span>
+                <input name="amount_vnd" type="number" step="1" min="0" placeholder="VD: 150000000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white" />
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Số tiền USD (amount_usd)</span>
+                <input name="amount_usd" type="number" step="0.01" min="0" placeholder="VD: 1500" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white" />
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Tiền mặt (cash_eligible)</span>
+                <select name="cash_eligible" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
+                  <option value="">-- Thiếu dữ liệu (NA) --</option>
+                  <option value="true">Có (True)</option>
+                  <option value="false">Không (False)</option>
+                </select>
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Phạm vi chuyển tiền (wire_scope)</span>
+                <select name="wire_scope" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
+                  <option value="">-- Thiếu dữ liệu (NA) --</option>
+                  <option value="not_wire">not_wire</option>
+                  <option value="domestic">domestic (Trong nước)</option>
+                  <option value="international">international (Quốc tế)</option>
+                </select>
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Vai trò TCTD (fi_role)</span>
+                <select name="fi_role" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
+                  <option value="">-- Thiếu dữ liệu (NA) --</option>
+                  <option value="originator">originator (Khởi tạo)</option>
+                  <option value="beneficiary">beneficiary (Thụ hưởng)</option>
+                  <option value="intermediary">intermediary (Trung gian)</option>
+                </select>
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Miễn báo cáo Đ.9 TT27 (wire_exempt)</span>
+                <select name="wire_exempt" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
+                  <option value="">-- Thiếu dữ liệu (NA) --</option>
+                  <option value="false">False (Không miễn)</option>
+                  <option value="true">True (Được miễn)</option>
+                </select>
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Trùng danh sách (verified_list_match)</span>
+                <select name="verified_list_match" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
+                  <option value="">-- Thiếu dữ liệu (NA) --</option>
+                  <option value="false">False</option>
+                  <option value="true">True</option>
+                </select>
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">KYC bất nhất (kyc_inconsistent)</span>
+                <select name="kyc_inconsistent" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
+                  <option value="">-- Thiếu dữ liệu (NA) --</option>
+                  <option value="false">False</option>
+                  <option value="true">True</option>
+                </select>
+              </label>
+              <label class="block">
+                <span class="text-xs text-slate-600">Địa lý rủi ro (geography_risk_verified)</span>
+                <select name="geography_risk_verified" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
+                  <option value="">-- Thiếu dữ liệu (NA) --</option>
+                  <option value="false">False</option>
+                  <option value="true">True</option>
+                </select>
+              </label>
+            </div>
+          </details>
+
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" name="commit_state" checked class="rounded border-slate-300" />
+                <span>Ghi nhận vào state 24h & đưa vào hàng đợi nếu có cờ</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" name="run_all_models" checked class="rounded border-slate-300" />
+                <span>Chấm điểm cả 8 mô hình</span>
+              </label>
+            </div>
+            <button type="submit" class="px-5 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition">
+              Phân tích giao dịch
+            </button>
+          </div>
+        </form>
+      </div>
+      <div id="single-result" class="hidden space-y-4">
+        <div id="single-summary-banner" class="rounded-xl p-4 border"></div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+            <div class="text-xs font-semibold uppercase tracking-wider text-slate-500">Đầu ra 1 · Ứng viên báo cáo ngưỡng</div>
+            <div id="out-reporting" class="space-y-2 text-sm"></div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+            <div class="text-xs font-semibold uppercase tracking-wider text-slate-500">Đầu ra 2 · Dấu hiệu rà soát AML</div>
+            <div id="out-aml" class="space-y-2 text-sm"></div>
+          </div>
+          <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+            <div class="text-xs font-semibold uppercase tracking-wider text-slate-500">Đầu ra 3 · Điểm mô hình ML & Anomaly</div>
+            <div id="out-ml" class="space-y-2 text-sm"></div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+          <h3 class="text-sm font-semibold text-slate-800 mb-2">Chi tiết điểm 8 mô hình & Ngữ cảnh đặc trưng nhân quả</h3>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="table-scroll">
+              <table class="min-w-full text-xs text-left">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th class="py-2 px-2">Mô hình</th>
+                    <th class="py-2 px-2">Nhóm</th>
+                    <th class="py-2 px-2">Điểm</th>
+                    <th class="py-2 px-2">Ngưỡng</th>
+                    <th class="py-2 px-2">Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody id="single-models-tbody" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+            <div>
+              <div id="single-signals" class="space-y-1.5 mb-3"></div>
+              <details class="text-xs">
+                <summary class="cursor-pointer font-medium text-slate-600">Xem 20 đặc trưng nhân quả (feature_snapshot)</summary>
+                <pre id="single-features-json" class="mt-2 p-2.5 rounded-lg bg-slate-900 text-slate-100 overflow-x-auto text-[11px]"></pre>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="tab-batch" class="tab-panel hidden space-y-5">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-800">Kiểm tra theo lô (Upload CSV)</h2>
+            <p class="text-xs text-slate-500">
+              Cần tối thiểu 7 cột PaySim (<code>step, type, amount, nameOrig, nameDest, oldbalanceOrig, oldbalanceDest</code>); có thể kèm cột VN AML để chấm đủ 3 đầu ra.
+            </p>
+          </div>
+          <a href="/api/sample-csv" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100">
+            Tải CSV mẫu (120 dòng)
+          </a>
+        </div>
+
+        <form id="batch-form" class="flex flex-wrap items-end gap-4">
+          <label class="flex-1 min-w-[240px]">
+            <span class="text-xs text-slate-600 block mb-1">Chọn file CSV giao dịch</span>
+            <input id="batch-file" type="file" accept=".csv" required class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-slate-900 file:text-white file:font-semibold hover:file:bg-slate-800" />
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-xs text-slate-700 pb-2">
+            <input id="batch-all-models" type="checkbox" class="rounded border-slate-300" />
+            <span>Chạy cả 8 mô hình (chậm hơn)</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-xs text-slate-700 pb-2">
+            <input id="batch-enqueue" type="checkbox" checked class="rounded border-slate-300" />
+            <span>Đẩy top dòng nghi vấn vào hàng đợi</span>
+          </label>
+          <button type="submit" class="px-5 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 transition">
+            Chạy phân tích lô
+          </button>
+        </form>
+        <div id="batch-status" class="hidden text-xs text-slate-600"></div>
+      </div>
+
+      <div id="batch-result" class="hidden space-y-4">
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3" id="batch-kpis"></div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-slate-800">Xem trước kết quả (Top 100 dòng ưu tiên cần rà soát)</h3>
+            <a id="batch-download-link" href="#" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">
+              Tải toàn bộ review.csv
+            </a>
+          </div>
+          <div class="table-scroll">
+            <table class="min-w-full text-xs text-left">
+              <thead id="batch-thead" class="bg-slate-50 border-b border-slate-200 text-slate-600"></thead>
+              <tbody id="batch-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="tab-queue" class="tab-panel hidden space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-800">Hàng đợi rà soát AML</h2>
+            <p class="text-xs text-slate-500">Lưu quyết định xác minh (True Positive / False Positive / Escalated STR) độc lập với mô hình.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="queue-filter" class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white">
+              <option value="all">Tất cả trạng thái</option>
+              <option value="pending">Chờ rà soát (pending)</option>
+              <option value="confirmed_fraud">Xác nhận bất thường (confirmed_fraud)</option>
+              <option value="false_positive">Cảnh báo giả (false_positive)</option>
+              <option value="escalated_str">Chuyển báo cáo STR (escalated_str)</option>
+            </select>
+            <button id="btn-refresh-queue" type="button" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium hover:bg-slate-100">
+              Làm mới
+            </button>
+          </div>
+        </div>
+
+        <div id="queue-status-pills" class="flex flex-wrap gap-2 text-xs"></div>
+
+        <div class="table-scroll">
+          <table class="min-w-full text-xs text-left">
+            <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+              <tr>
+                <th class="py-2 px-2">ID</th>
+                <th class="py-2 px-2">Nguồn</th>
+                <th class="py-2 px-2">Step / Type</th>
+                <th class="py-2 px-2">Tài khoản</th>
+                <th class="py-2 px-2">Amount</th>
+                <th class="py-2 px-2">Fraud / Anomaly</th>
+                <th class="py-2 px-2">Lý do gắn cờ</th>
+                <th class="py-2 px-2">Trạng thái & Ghi chú chuyên viên</th>
+              </tr>
+            </thead>
+            <tbody id="queue-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

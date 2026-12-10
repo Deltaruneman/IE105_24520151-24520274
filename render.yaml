@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: ie105-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install gdown==5.2.0 && python render_deploy.py fetch && pip install -r requirements.txt -c artifacts_vn_8models/constraints.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        sync: false
+      - key: IE105_DRIVE_BUNDLE_URL
+        sync: false
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: MKL_NUM_THREADS
+        value: "1"
